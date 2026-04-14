@@ -1,0 +1,203 @@
+// VK Interactive Quiz Platform - Prisma Database Schema
+// PostgreSQL database schema with full relationships and indexes
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USERS TABLE
+// ============================================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  passwordHash String
+  name      String
+  role      String   @default("participant") // "participant" or "organizer"
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  quizzes           Quiz[]
+  quizSessions      QuizSession[]
+  participants      Participant[]
+  quizResults       QuizResult[]
+
+  @@index([email])
+}
+
+// ============================================
+// QUIZZES TABLE
+// ============================================
+
+model Quiz {
+  id                    String   @id @default(uuid())
+  organizerId           String
+  title                 String
+  description           String?
+  category              String?
+  timeLimitPerQuestion  Int      @default(30) // in seconds
+  rules                 String?  // Additional rules JSON stored as string
+  isPublished           Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Relations
+  organizer             User     @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  questions             Question[]
+  quizSessions          QuizSession[]
+
+  @@index([organizerId])
+}
+
+// ============================================
+// QUESTIONS TABLE
+// ============================================
+
+model Question {
+  id        String   @id @default(uuid())
+  quizId    String
+  type      String   @default("text") // "text" or "image"
+  selectionType String @default("single") // "single" or "multiple"
+  scoringMode String @default("all_or_nothing") // "all_or_nothing" or "per_option"
+  maxSelections Int?
+  questionText String
+  imageUrl  String?
+  points    Int      @default(10) // Points for correct answer
+  orderNum  Int      // Order in quiz
+  timeLimit Int?     // Individual time limit, overrides quiz.timeLimitPerQuestion
+  createdAt DateTime @default(now())
+
+  // Relations
+  quiz          Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  answerOptions AnswerOption[]
+  answers       Answer[]
+  currentlyDisplayedIn QuizSession[]
+
+  @@index([quizId])
+}
+
+// ============================================
+// ANSWER OPTIONS TABLE
+// ============================================
+
+model AnswerOption {
+  id         String   @id @default(uuid())
+  questionId String
+  optionText String
+  isCorrect  Boolean  @default(false)
+  points     Int      @default(0)
+  orderNum   Int      // Display order
+
+  // Relations
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+}
+
+// ============================================
+// QUIZ SESSIONS TABLE (ROOMS)
+// ============================================
+
+model QuizSession {
+  id                   String   @id @default(uuid())
+  quizId               String
+  organizerId          String
+  roomCode             String   @unique
+  mode                 String   @default("live") // "live" or "individual"
+  status               String   @default("waiting") // "waiting", "active", "finished"
+  expiresAt            DateTime?
+  currentQuestionId    String?
+  questionStartedAt    DateTime?
+  createdAt            DateTime @default(now())
+  startedAt            DateTime?
+  finishedAt           DateTime?
+
+  // Relations
+  quiz                 Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  organizer            User     @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  currentQuestion      Question? @relation(fields: [currentQuestionId], references: [id])
+  participants         Participant[]
+  answers              Answer[]
+  quizResults          QuizResult[]
+
+  @@index([roomCode])
+  @@index([quizId])
+  @@index([organizerId])
+}
+
+// ============================================
+// PARTICIPANTS TABLE (SESSION ATTENDEES)
+// ============================================
+
+model Participant {
+  id        String   @id @default(uuid())
+  sessionId String
+  userId    String?
+  nickname  String
+  socketId  String?
+  joinedAt  DateTime @default(now())
+  score     Int      @default(0) // Current score in session
+
+  // Relations
+  session   QuizSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  answers   Answer[]
+  quizResults QuizResult[]
+
+  @@index([sessionId, score]) // For leaderboard sorting
+  @@index([socketId])
+}
+
+// ============================================
+// ANSWERS TABLE (USER RESPONSES)
+// ============================================
+
+model Answer {
+  id                String   @id @default(uuid())
+  sessionId         String
+  participantId     String
+  questionId        String
+  selectedOptionIds String   // Stored as JSON array string
+  isCorrect         Boolean
+  pointsEarned      Int      @default(0)
+  answeredAt        DateTime @default(now()) // Important for speed bonus calculation
+
+  // Relations
+  participant       Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  question          Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  session           QuizSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([participantId, questionId, sessionId]) // One answer per participant per question per session
+  @@index([participantId])
+  @@index([questionId])
+  @@index([sessionId])
+}
+
+// ============================================
+// QUIZ RESULTS TABLE (SESSION FINAL RESULTS)
+// ============================================
+
+model QuizResult {
+  id            String   @id @default(uuid())
+  sessionId     String
+  participantId String
+  userId        String
+  finalScore    Int
+  rank          Int      // Position in leaderboard
+  createdAt     DateTime @default(now())
+
+  // Relations
+  session       QuizSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, participantId])
+  @@index([sessionId])
+}
